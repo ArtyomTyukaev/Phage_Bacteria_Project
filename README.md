@@ -8,6 +8,8 @@ conda create --name EDA python=3.9
 python -m pip install numpy scipy seaborn matplotlib pandas
 conda install -c conda-forge notebook ipykernel
 python -m ipykernel install --user --name=EDA --display-name "EDA (Python39)"
+conda install -c conda-forge ncbi-datasets-cli
+python3 -m pip install biopython
 ```
 
 # selection of ref genome
