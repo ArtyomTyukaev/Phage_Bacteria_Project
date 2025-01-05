@@ -8,6 +8,7 @@ The script samples genomic data, stratifies, and performs a train-test split.
 
 import os
 import random
+import gzip
 import pandas as pd
 import numpy as np
 import matplotlib.pyplot as plt
@@ -17,6 +18,7 @@ from tqdm.auto import tqdm
 from utils import get_params_hash, Params
 import argparse
 import subprocess
+from concurrent.futures import ThreadPoolExecutor, as_completed
 
 # Argument parser
 parser = argparse.ArgumentParser(description=
@@ -33,6 +35,8 @@ parser.add_argument('--test_size', type=int, default=1, help="Size of the test s
 parser.add_argument('--train_size', type=int, default=9, help="Size of the train split")
 parser.add_argument('--genome_data_path', type=str, default="genome_data/NCBI_representative_genomes.csv", help="Path to genomes metadata file")
 parser.add_argument('--seq_reports_base_path', type=str, default="./genome_data/bigdata/seq_reports/", help="Base path for sequence reports")
+parser.add_argument('--max_chrms', type=int, default=1000, help="In case number of chromsomes >max_chrms, only longest max_chrms will be handled")
+parser.add_argument('--p', type=int, default="12", help="Numer of threads")
 
 args = parser.parse_args()
 
@@ -44,6 +48,10 @@ params.genomic_chunk_length = args.genomic_chunk_length
 params.split_len_bins = args.split_len_bins
 params.test_size = args.test_size
 params.train_size = args.train_size
+
+# save only non-default value
+if args.genome_data_path != "genome_data/NCBI_representative_genomes.csv":
+	params.genome_data_path = args.genome_data_path 
 
 # Set random seed
 np.random.seed(params.seed)
@@ -110,7 +118,7 @@ logger.info (f"Going to download {len(new_genomes)} new genome metadata files")
 
 if len(new_genomes) > 0:
 	# Download command
-	download_command = f"datasets download genome accession --inputfile {seq_reports_path}/acc_list.txt --include seq-report --filename {seq_reports_path}/ncbi_dataset.zip"
+	download_command = f"datasets download genome accession --inputfile {seq_reports_path}/acc_list.txt --include seq-report --filename {seq_reports_path}/ncbi_dataset.zip --dehydrated"
 	logger.info("download command: \n" + download_command)
 	subprocess.run(download_command, shell=True, check=True)
 
@@ -119,25 +127,33 @@ if len(new_genomes) > 0:
 	logger.info("unzip_command: \n" + unzip_command)
 	subprocess.run(unzip_command, shell=True, check=True)
 
+	# Redydate command
+	download_command = f"datasets rehydrate --directory {seq_reports_path} --gzip"
+	logger.info("download command: \n" + download_command)
+	subprocess.run(download_command, shell=True, check=True)
+
 	# Verify downloaded files
 	successful_genomes = []
 	errors = 0
 	for accession in new_genomes:
 		expected_file = os.path.join(seq_reports_path, f"ncbi_dataset/data/{accession}/sequence_report.jsonl")
 		if os.path.exists(expected_file):
-			successful_genomes.append(accession)
+			successful_genomes.append((accession,expected_file))
 		else:
-			errors += 1
-			logger.warning(f"File not found: {expected_file}")
+			expected_file += ".gz"
+			if os.path.exists(expected_file):
+				successful_genomes.append((accession,expected_file))
+			else:
+				errors += 1
+				logger.warning(f"File not found: {expected_file}")
 
 	if errors:
 		raise RuntimeError("Download failed for some files")
 
 	# Update pathlist
 	with open(pathlist_file, 'a') as f:
-		for accession in successful_genomes:
-			fname = f"ncbi_dataset/data/{accession}/sequence_report.jsonl"
-			f.write(f"{accession},{os.path.join(seq_reports_path, fname)}\n")
+		for (accession,report_path) in successful_genomes:
+			f.write(f"{accession},{report_path}\n")
 
 	logger.info("Download completed")
 
@@ -176,26 +192,50 @@ path_dict = pd.read_csv(pathlist_file).set_index("accession")["path"].to_dict()
 grouped_accessions = representative_genomes.iloc[selected_genomes].groupby("#assembly_accession")
 
 sampled_regions = []
-for accession, group in tqdm(grouped_accessions):
+
+#for accession, group in tqdm(grouped_accessions):
+def process_accession(item):
+	accession, group = item
 	num_samples = len(group)
 	sequence_report_path = path_dict.get(accession)
 	if not sequence_report_path or not os.path.exists(sequence_report_path):
 		raise RuntimeError(f"File not found for accession {accession}")
 
 	chromosomes = []
-	with open(sequence_report_path) as f:
+	if sequence_report_path.endswith(".gz"):
+		io = gzip.open
+	else:
+		io = open
+
+	with io(sequence_report_path) as f:
 		for line in f:
 			record = json.loads(line)
-			chromosomes.append(ChromRegion(record["sequenceName"], record["genbankAccession"], 
+			if "sequenceName" in record:
+				seqName = record["sequenceName"]
+			elif "chrName" in record:
+				seqName = record["chrName"]
+			else:
+				raise ValueError(f"Can't find sequence name for {record}")
+			chromosomes.append(ChromRegion(seqName, record["genbankAccession"], 
 								  0, record["length"], record["length"]))
+	
+	# handling too many chromosomes makes no scence 
+	if len(chromosomes) > args.max_chrms:
+		sorted_chromosomes = sorted(chromosomes, key=len, reverse=True)
+		toplen = sum([len(c) for c in sorted_chromosomes[:args.max_chrms]]) 
+		if toplen > params.genomic_chunk_length*num_samples:
+			# logging.info(f"Crop N chrms from {len(sorted_chromosomes)} to {args.max_chrms}")
+			chromosomes = sorted_chromosomes[:args.max_chrms]
 
 	for _ in range(num_samples):
 		remaining_chunk = params.genomic_chunk_length
+
 		while remaining_chunk > 0 and chromosomes:
 			
 			# Sample chromosome proportional to its length
-			total_length = sum(len(c) for c in chromosomes)
-			weights = [len(c) / total_length for c in chromosomes]
+			lengths = np.array([len(c) for c in chromosomes], dtype=np.uint64)
+			total_length = lengths.sum()
+			weights = lengths/total_length
 			selected_index = np.random.choice(range(len(chromosomes)), 
 												p=weights)
 			chrm = chromosomes[selected_index]
@@ -243,12 +283,27 @@ for accession, group in tqdm(grouped_accessions):
 				del chromosomes[selected_index]
 				remaining_chunk -= chr_length
 
+	return sampled_regions
+
+with ThreadPoolExecutor(max_workers=args.p) as executor:
+    futures = [executor.submit(process_accession, item) for item in grouped_accessions]
+    for future in tqdm(as_completed(futures), total=len(futures)):
+        try:
+            sampled_regions.extend(future.result())
+        except Exception as e:
+            logging.error(f"Error processing {future}: {e}")
+
 # Split sampled regions into train/test
 
 logger.info("Train/test split")
 data = pd.DataFrame(sampled_regions, columns=["accession", "chrName", "chrGbAccession" , "start", "end"])
 data["length"] = data["end"] - data["start"]
-data["bin"] = pd.qcut(data["length"], q=params.split_len_bins, labels=False)
+	
+data["bin"] = pd.qcut(data["length"], q=params.split_len_bins, 
+					  labels=False, duplicates="drop")
+if pd.isna(data["bin"]).sum() > 0:
+	assert len(data["length"].unique()) == 1
+data.loc[pd.isna(data["bin"]),"bin"] = 0
 
 train_indices = []
 test_indices = []
