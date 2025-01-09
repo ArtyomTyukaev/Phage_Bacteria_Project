@@ -18,12 +18,13 @@ from utils import get_params_hash, Params, get_sequence_file_name_from_interval,
 parser = argparse.ArgumentParser(description="Train a tokenizer for genomic data.",
                                  formatter_class=argparse.ArgumentDefaultsHelpFormatter)
 parser.add_argument("--seed", type=int, default=42, help="Random seed.")
-parser.add_argument("--train_bp", type=lambda x: int(float(x)), default=int(2e6), help="Target training size in base pairs.")
+parser.add_argument("--train_bp", type=lambda x: int(float(x)), default=0, help="Target training size in base pairs.")
 parser.add_argument("--vocab_size", type=int, default=49152, help="Vocabulary size.")
 parser.add_argument("--n_service_tokens", type=int, default=128, help="Number if service tokens.")
 parser.add_argument("--data_dir", type=str, default="./genome_data/bigdata/tokenizer_data/", help="Path to seqence data root.")
 parser.add_argument("--data_hash", type=str, default="0f2567fa", help="Hash of sequence sampling experiment.")
 parser.add_argument("--tokenizers_out_dir", type=str, default="./genome_data/bigdata/trained_tokenizers/", help="Path to output directory for tokenizers.")
+parser.add_argument("--validate", action="store_true", default=False, help="Validate seq files intergirty before run.")
 
 args = parser.parse_args()
 
@@ -76,9 +77,10 @@ def check_sequences(intervals, seqdir, compress=True):
             assert re.fullmatch(r"[ATGCN]*", seq), f"Non-ATGCN char in file {file}\n{seq}"
 
 seq_path = os.path.join(intervals_dir, "sequences")
-logging.info("Validating sequences.")
-check_sequences(intervals=intervals, seqdir=seq_path)
-logging.info("All sequences pass the check.")
+if args.validate:
+    logging.info("Validating sequences.")
+    check_sequences(intervals=intervals, seqdir=seq_path)
+    logging.info("All sequences pass the check.")
 
 def save_huggingface_tokenizer(tokenizer, tokenizer_dir, special_tokens_map):
     os.makedirs(tokenizer_dir, exist_ok=True)

@@ -33,6 +33,7 @@ parser.add_argument('--train_size', type=int, default=9, help="Size of the train
 parser.add_argument('--genome_data_path', type=str, default="genome_data/NCBI_representative_genomes.csv", help="Path to genomes metadata file")
 parser.add_argument("--assemblies_dir", type=str, default="/mnt/blob_storage/",
 						help="Path to the folder with zip-archieved NCBI datasets.")
+parser.add_argument('--uniform_sampling', action="store_true", default=False, help="Sample genomes uniformly (don't' account for genome length)")
 parser.add_argument('--no_resampling', action="store_true", default=False, help="Don't allow genomes resampling (if set to True, will cause overrepresentation of largest genome)")
 parser.add_argument('--min_seq_len', type=int, default=300, help="Don't sample sequences with length < min_seq_len")
 parser.add_argument('--max_chrms', type=int, default=1000, help="In case number of chromsomes >max_chrms, only longest max_chrms will be handled. Has effect only if --use_pysam specified")
@@ -49,6 +50,9 @@ params.split_len_bins = args.split_len_bins
 params.test_size = args.test_size
 params.train_size = args.train_size
 params.min_seq_len = args.min_seq_len
+
+if args.uniform_sampling:
+	params.uniform_sampling = args.uniform_sampling
 
 if args.use_pysam:
 	params.max_chrms = args.max_chrms
@@ -87,7 +91,10 @@ logger.info(f"Data and logs saved to {seq_reports_path}")
 representative_genomes = pd.read_csv(args.genome_data_path)
 
 # Calculate sampling probabilities
-representative_genomes['sampling_probability'] = (
+if args.uniform_sampling:
+	representative_genomes['sampling_probability'] = 1. / len(representative_genomes)
+else:
+	representative_genomes['sampling_probability'] = (
 	representative_genomes.genome_size_ungapped / representative_genomes.genome_size_ungapped.sum()
 )
 

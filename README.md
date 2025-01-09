@@ -39,3 +39,6 @@ c644db87 - 1e7, genome sampling prob ~ length, max_chrms = 1000
 4b144617 - 1e9, genome sampling prob ~ length, max_chrms = 1000
 1e965bbc - 1e9, genome sampling prob ~ length
 987141e1 - 1e6, genome sampling prob ~ length
+
+Tokenizers:
+9de306a3 - trained on 20MB from 1e9 in 4b144617
