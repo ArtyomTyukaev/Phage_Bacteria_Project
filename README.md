@@ -20,14 +20,23 @@ Run NCBI_datasets_EDA notebook
 
 (selection of representative genome mainly based on https://www.ncbi.nlm.nih.gov/datasets/docs/v2/policies-annotation/genome-processing/reference-selection/)
 
-# Create subset(s) for tokenizer training
+# Download dataset from NCBI
+
+```bash
+bash /home/azureuser/pretrain/download_dataset.sh
+``` 
+
+# Create subset of data and train tokenizer
 
 ```bash
 conda activate EDA
-python3 CreateTokenizerIntervals.py --total_sample_size 1e9
-``` 
+python3 src/make_tokenizer_dataset.py --total_sample_size 1e9
+python3 src/train_tokenizer.py
+```
 
-Important subsets:
+run --help for command-line options
+
+Data samples:
 43f6683c - 10e7 bp, genome sampling prob ~ length
 547e3829 - 10e9 bp, genome sampling prob ~ length
 95979eea - 10e9 bp, genome sampling prob ~ length, no genomes resampling (not more than 10e5 bp / genome)
