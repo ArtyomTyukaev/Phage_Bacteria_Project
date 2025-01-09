@@ -15,7 +15,7 @@ import matplotlib.pyplot as plt
 import json
 import logging
 from tqdm.auto import tqdm
-from utils import get_params_hash, Params
+from src.utils import get_params_hash, Params
 import argparse
 import subprocess
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -36,6 +36,7 @@ parser.add_argument('--train_size', type=int, default=9, help="Size of the train
 parser.add_argument('--genome_data_path', type=str, default="genome_data/NCBI_representative_genomes.csv", help="Path to genomes metadata file")
 parser.add_argument('--seq_reports_base_path', type=str, default="./genome_data/bigdata/seq_reports/", help="Base path for sequence reports")
 parser.add_argument('--max_chrms', type=int, default=1000, help="In case number of chromsomes >max_chrms, only longest max_chrms will be handled")
+parser.add_argument('--no_resampling', action="store_true", default=False, help="Don't allow genomes resampling (if set to True, will cause overrepresentation of largest genome)")
 parser.add_argument('--p', type=int, default="12", help="Numer of threads")
 
 args = parser.parse_args()
@@ -52,6 +53,9 @@ params.train_size = args.train_size
 # save only non-default value
 if args.genome_data_path != "genome_data/NCBI_representative_genomes.csv":
 	params.genome_data_path = args.genome_data_path 
+
+if args.no_resampling:
+	params.no_resampling = True
 
 # Set random seed
 np.random.seed(params.seed)
@@ -89,7 +93,7 @@ selected_genomes = np.random.choice(
 	representative_genomes.index,
 	p=representative_genomes.sampling_probability,
 	size=params.total_sample_size // params.genomic_chunk_length,
-	replace=True
+	replace=(not args.no_resampling)
 )
 
 # Log metadata
@@ -188,13 +192,9 @@ class ChromRegion:
 # Load sequence reports and sample regions
 logger.info("Sampling genomic locations")
 
-path_dict = pd.read_csv(pathlist_file).set_index("accession")["path"].to_dict()
-grouped_accessions = representative_genomes.iloc[selected_genomes].groupby("#assembly_accession")
-
-sampled_regions = []
-
 #for accession, group in tqdm(grouped_accessions):
 def process_accession(item):
+	acc_sampled_regions = []
 	accession, group = item
 	num_samples = len(group)
 	sequence_report_path = path_dict.get(accession)
@@ -247,7 +247,7 @@ def process_accession(item):
 				# sample interval
 				start_position = random.randint(0, max_start)
 				end_position = int(start_position + remaining_chunk)
-				sampled_regions.append((accession,
+				acc_sampled_regions.append((accession,
 										chrm.acc_name,
 										chrm.gb_acc,
 										chrm.acc_start + start_position, 
@@ -279,11 +279,16 @@ def process_accession(item):
 				remaining_chunk = 0
 			else:
 				# Use the whole chromosome and decrease remaining chunk size
-				sampled_regions.append((accession,) + chrm.totuple())
+				acc_sampled_regions.append((accession,) + chrm.totuple())
 				del chromosomes[selected_index]
 				remaining_chunk -= chr_length
 
-	return sampled_regions
+	return acc_sampled_regions
+
+path_dict = pd.read_csv(pathlist_file).set_index("accession")["path"].to_dict()
+grouped_accessions = representative_genomes.iloc[selected_genomes].groupby("#assembly_accession")
+
+sampled_regions = []
 
 with ThreadPoolExecutor(max_workers=args.p) as executor:
     futures = [executor.submit(process_accession, item) for item in grouped_accessions]
@@ -321,3 +326,4 @@ data["split"] = "test"
 data.loc[train_indices, "split"] = "train"
 data.to_csv(os.path.join(seq_reports_path, "intervals.csv"), index=False)
 logger.info("Done")
+logger.info(f"Data and logs saved to {seq_reports_path}")

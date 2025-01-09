@@ -1,7 +1,7 @@
 import hashlib
 import configparser
 import os
-import inspect
+import gzip
 
 class Params():
 	...
@@ -34,3 +34,20 @@ def get_params_hash(params_file_path=None, hash_length = 256, **kwargs):
 		with open(filename, 'w') as configfile:
 			config.write(configfile)
 	return hash_string
+
+def get_sequence_file_name_from_interval(interval, seqdir, compress=True):
+    suffix = ".gz" if compress else ""
+    contig_name = interval["gbAccession"]
+    fpos = interval["fpos"]
+    seqlen = interval["seqlen"]
+    start = interval["start"]
+    return os.path.join(seqdir, f"{contig_name}_{start}_{start + seqlen}.fa{suffix}"), \
+           os.path.join(seqdir, f"{contig_name}_{start}_{start + seqlen}_rc.fa{suffix}")
+
+def fasta_files_iterator(files):
+    for file in files:
+        io = gzip.open if file.endswith(".gz") else open
+        with io(file, "rt") as f:
+            lines = f.readlines()
+            assert len(lines) == 2
+            yield lines[1].strip()

@@ -14,6 +14,28 @@ python3 -m pip install tokenizers
 python3 -m pip install transformers
 ```
 
-# selection of ref genome
-https://www.ncbi.nlm.nih.gov/datasets/docs/v2/policies-annotation/genome-processing/reference-selection/
+# Create list of reprpresentative genomes
 
+Run NCBI_datasets_EDA notebook
+
+(selection of representative genome mainly based on https://www.ncbi.nlm.nih.gov/datasets/docs/v2/policies-annotation/genome-processing/reference-selection/)
+
+# Create subset(s) for tokenizer training
+
+```bash
+conda activate EDA
+python3 CreateTokenizerIntervals.py --total_sample_size 1e9
+``` 
+
+Important subsets:
+43f6683c - 10e7 bp, genome sampling prob ~ length
+547e3829 - 10e9 bp, genome sampling prob ~ length
+95979eea - 10e9 bp, genome sampling prob ~ length, no genomes resampling (not more than 10e5 bp / genome)
+6ceff63e - 10e7 bp, human T2T only
+
+In ./genome_data/bigdata/tokenizer_data/:
+0f2567fa - 1e6, genome sampling prob ~ length, max_chrms = 1000
+c644db87 - 1e7, genome sampling prob ~ length, max_chrms = 1000
+4b144617 - 1e9, genome sampling prob ~ length, max_chrms = 1000
+1e965bbc - 1e9, genome sampling prob ~ length
+987141e1 - 1e6, genome sampling prob ~ length
