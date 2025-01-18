@@ -31,6 +31,7 @@ bash /home/azureuser/pretrain/download_dataset.sh
 ```bash
 conda activate EDA
 python3 src/make_tokenizer_dataset.py --total_sample_size 1e9
+# for subset in vertebrate_other invertebrate plant vertebrate_mammalian bacteria fungi protozoa archaea viral; do python src/make_tokenizer_dataset.py --species_subset "$subset" --total_sample_size 1e7 --no_resampling  || { echo "Error with species_subset: $subset" && break; }; done
 python3 src/train_tokenizer.py
 ```
 
@@ -48,6 +49,8 @@ c644db87 - 1e7, genome sampling prob ~ length, max_chrms = 1000
 4b144617 - 1e9, genome sampling prob ~ length, max_chrms = 1000
 1e965bbc - 1e9, genome sampling prob ~ length
 987141e1 - 1e6, genome sampling prob ~ length
+5ad96160 - 1e7, genome sampling prob ~ length,no_resampling, max_chrms = 1000, plant
+
 
 Tokenizers:
 9de306a3 - trained on 20MB from 1e9 in 4b144617

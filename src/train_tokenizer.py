@@ -1,5 +1,5 @@
 import argparse
-import os
+import os, tqdm
 import logging
 import pandas as pd
 import numpy as np
@@ -13,6 +13,8 @@ from tokenizers.trainers import BpeTrainer
 from tokenizers.normalizers import Strip, Replace
 from tokenizers.pre_tokenizers import Split
 from utils import get_params_hash, Params, get_sequence_file_name_from_interval, fasta_files_iterator
+from itertools import product
+from Kmer_tokenizer import KmerTokenizer
 
 # Initialize argument parser
 parser = argparse.ArgumentParser(description="Train a tokenizer for genomic data.",
@@ -20,6 +22,17 @@ parser = argparse.ArgumentParser(description="Train a tokenizer for genomic data
 parser.add_argument("--seed", type=int, default=42, help="Random seed.")
 parser.add_argument("--train_bp", type=lambda x: int(float(x)), default=0, help="Target training size in base pairs.")
 parser.add_argument("--vocab_size", type=int, default=49152, help="Vocabulary size.")
+# parser.add_argument("--k", type=int, default=1, help="All k-mers up to this size will be included into initially vocabulary.")
+# parser.add_argument("--max_token_length", type=int, default=0, help="Max token length allowed. If == 0, no limit")
+types = ["bpe","kmer"]
+parser.add_argument(
+    "--train_model",
+    type=str,
+    choices=types,
+    default='bpe',
+    help="how to learn tokens. Options: "+"|".join(types),
+)
+
 parser.add_argument("--n_service_tokens", type=int, default=128, help="Number if service tokens.")
 parser.add_argument("--data_dir", type=str, default="./genome_data/bigdata/tokenizer_data/", help="Path to seqence data root.")
 parser.add_argument("--data_hash", type=str, default="0f2567fa", help="Hash of sequence sampling experiment.")
@@ -36,6 +49,7 @@ params.N_meaningful_tokens = params.vocab_size - args.n_service_tokens
 assert params.N_meaningful_tokens < params.vocab_size
 params.data_dir = args.data_dir
 params.data_hash = args.data_hash
+
 tokenizers_out_dir = args.tokenizers_out_dir
 
 # Prepare directories and paths
@@ -91,6 +105,10 @@ def save_huggingface_tokenizer(tokenizer, tokenizer_dir, special_tokens_map):
     with open(os.path.join(tokenizer_dir, "special_tokens_map.json"), "w") as f:
         json.dump(special_tokens_map, f)
 
+def compute_kmer_frequency(text, k, counts_dict):
+    for i in range(len(text) - k + 1):
+        counts_dict[text[i:i + k]] += 1 
+
 special_tokens_map = {
     "unk_token": "[UNK]",
     "cls_token": "[CLS]",
@@ -107,24 +125,6 @@ params.N_service_tokens = len(special_tokens_map) + params.N_meaningful_tokens
 for i in range(N_extra_service_tokens):
     special_tokens_map[f"st_{i}"] = f"[ST{i}]"
 
-tokenizer = Tokenizer(BPE(unk_token=special_tokens_map["unk_token"], fuse_unk=False))
-trainer = BpeTrainer(
-    vocab_size=params.vocab_size,
-    special_tokens=list(special_tokens_map.values()),
-    initial_alphabet=['A', 'T', 'G', 'C', 'N'],
-    show_progress=True
-)
-
-tokenizer.normalizer = tokenizers.normalizers.Sequence([
-    							Strip(), 
-                                Replace(tokenizers.Regex(r'N{10,}'), '-')
-                                ])
-tokenizer.pre_tokenizer = Split(pattern='-', behavior='isolated')
-tokenizer.decoder = tokenizers.decoders.BPEDecoder(' ')
-tokenizer.post_processor = tokenizers.processors.BertProcessing(
-    sep=('[SEP]', 2), cls=('[CLS]', 1)
-)
-
 train_intervals = intervals.query("split=='train'").sample(frac=1., random_state=params.seed)
 if train_intervals["seqlen"].sum() * 2 < params.train_bp:
     raise ValueError(f"Total train length ({train_intervals['seqlen'].sum() * 2:,}) less than required train size {params.train_bp:,}")
@@ -140,10 +140,67 @@ get_params_hash(**vars(params), hash_length=8, params_file_path=tokenizer_dir)
 files = train_intervals.apply(get_sequence_file_name_from_interval, 
                               seqdir=seq_path, axis="columns").values.tolist()
 files = sum(files, start=())
+
 logging.info("Training tokenizer...")
-tokenizer.train_from_iterator(fasta_files_iterator(files), trainer=trainer, length=len(files))
-logging.info("Tokenizer training complete. Saving to file...")
 
-save_huggingface_tokenizer(tokenizer, os.path.join(tokenizer_dir,"tokenizer/"), special_tokens_map)
+if args.train_model == "bpe":
+    tokenizer = Tokenizer(BPE(unk_token=special_tokens_map["unk_token"], 
+                            fuse_unk=False))
+    tokenizer.normalizer = tokenizers.normalizers.Sequence([
+                                    Strip(), 
+                                    Replace(tokenizers.Regex(r'N{10,}'), '-')
+                                    ])
+    tokenizer.pre_tokenizer = Split(pattern='-', behavior='isolated')
+    tokenizer.decoder = tokenizers.decoders.BPEDecoder(' ')
+    tokenizer.post_processor = tokenizers.processors.BertProcessing(
+        sep=('[SEP]', 2), cls=('[CLS]', 1)
+    )    
+    trainer = BpeTrainer(
+        vocab_size=params.vocab_size,
+        special_tokens=list(special_tokens_map.values()),
+        initial_alphabet=["A","T","G","C","N"],
+        show_progress=True
+    )
+    tokenizer.train_from_iterator(fasta_files_iterator(files), 
+                                  trainer=trainer, length=len(files))
+    logging.info("Tokenizer training complete. Saving to file...")
+    save_huggingface_tokenizer(tokenizer, os.path.join(tokenizer_dir,"tokenizer/"), special_tokens_map)   
+elif args.train_model == "kmer":
+    tokenizer = KmerTokenizer(unk_token=special_tokens_map["unk_token"])
+    tokenizer.add_special_tokens(list(special_tokens_map.values()))
+
+    N_toks = 1 # N
+    added_toks = ["N"]
+    repeat = 1
+    while N_toks < params.N_meaningful_tokens:
+        to_add = ["".join(p) for p in product("ATGC", repeat = repeat)]
+        # print (repeat, len(to_add), len(added_toks),params.N_meaningful_tokens)
+        if N_toks + len(to_add) > params.N_meaningful_tokens:
+            break
+        added_toks += to_add
+        repeat += 1
+        N_toks = len(added_toks)
+
+    logging.info(f"Added all tokens with len<{repeat}")
+
+    if len(added_toks) < params.N_meaningful_tokens:
+        counts_dict = {"".join(p):0 for p in product("ATGC", repeat=repeat)}
+
+    for line in tqdm.tqdm(fasta_files_iterator(files),total=len(files)):
+        segments = line.strip().split("N")
+        for s in segments:
+            if len(s)>=repeat:
+                compute_kmer_frequency(s,k=repeat,counts_dict=counts_dict)
+
+    kmere_counts = pd.DataFrame.from_records(list(counts_dict.items()), columns=["tok","count"]).sort_values("count", ascending=False)
+    logging.info(f"Going to add {params.N_meaningful_tokens-len(added_toks)} toks with len {len(kmere_counts.iloc[0,0])}")
+    added_toks += kmere_counts.iloc[:params.N_meaningful_tokens-len(added_toks)]["tok"].values.tolist()
+    tokenizer.add_tokens(added_toks)
+    tokenizer.normalizer = tokenizers.normalizers.Sequence([
+                                    Strip(), 
+                                    Replace(tokenizers.Regex(r'N{10,}'), '-')
+                                    ])
+    logging.info("Tokenizer training complete. Saving to file...")
+    tokenizer.save(os.path.join(tokenizer_dir,"tokenizer/tokenizer.json"))
+
 logging.info(f'Data and logs saved to {os.path.join(tokenizer_dir,"tokenizer/")}')
-

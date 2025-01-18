@@ -23,6 +23,21 @@ parser = argparse.ArgumentParser(description=
 	"""Create subsets for tokenizer training and validation.""", 
 	formatter_class=argparse.ArgumentDefaultsHelpFormatter)
 
+allowed_species = [
+    "all",
+    "vertebrate_other",
+    "invertebrate",
+    "plant",
+    "vertebrate_mammalian",
+    "bacteria",
+    "fungi",
+    "protozoa",
+    "archaea",
+    "viral",
+]
+
+
+
 parser.add_argument('--seed', type=int, default=42, help="Random seed")
 parser.add_argument('--total_sample_size', type=lambda x: int(float(x)), default=int(1e7), help="Total sample size, bp")
 parser.add_argument('--genomic_chunk_length', type=lambda x: int(float(x)), default=int(1e5), help="Length of default genomic chunk")
@@ -31,6 +46,13 @@ parser.add_argument('--split_len_bins', type=int, default=5, help="Number of bin
 parser.add_argument('--test_size', type=int, default=1, help="Size of the test split")
 parser.add_argument('--train_size', type=int, default=9, help="Size of the train split")
 parser.add_argument('--genome_data_path', type=str, default="genome_data/NCBI_representative_genomes.csv", help="Path to genomes metadata file")
+parser.add_argument(
+    "--species_subset",
+    type=str,
+    choices=allowed_species,
+    default='all',
+    help="Subset of species to process. Allowed options: " + ", ".join(allowed_species),
+)
 parser.add_argument("--assemblies_dir", type=str, default="/mnt/blob_storage/",
 						help="Path to the folder with zip-archieved NCBI datasets.")
 parser.add_argument('--uniform_sampling', action="store_true", default=False, help="Sample genomes uniformly (don't' account for genome length)")
@@ -51,13 +73,16 @@ params.test_size = args.test_size
 params.train_size = args.train_size
 params.min_seq_len = args.min_seq_len
 
+# save only non-default values in params
+if args.species_subset != "all":
+	params.species_subset = args.species_subset
+
 if args.uniform_sampling:
 	params.uniform_sampling = args.uniform_sampling
 
 if args.use_pysam:
 	params.max_chrms = args.max_chrms
 
-# save only non-default value
 if args.genome_data_path != "genome_data/NCBI_representative_genomes.csv":
 	params.genome_data_path = args.genome_data_path 
 
@@ -90,6 +115,12 @@ logger.info(f"Data and logs saved to {seq_reports_path}")
 # Load genome data
 representative_genomes = pd.read_csv(args.genome_data_path)
 
+if args.species_subset != "all":
+	selected_representative_genomes = representative_genomes.query("group==@args.species_subset")
+	logging.info(f"Filtered {len(representative_genomes)} genomes by group {args.species_subset}")
+	logging.info(f"Remaining genomes: {len(selected_representative_genomes)}")
+	representative_genomes = selected_representative_genomes.reset_index(drop=True)
+
 # Calculate sampling probabilities
 if args.uniform_sampling:
 	representative_genomes['sampling_probability'] = 1. / len(representative_genomes)
@@ -102,11 +133,17 @@ else:
 # note that we sample 2x more genomes
 # this is to ensure that even if we can't fetch intervals for some genomes
 # we will be able to get enough data
+
+if len(representative_genomes.index) < (params.total_sample_size // params.genomic_chunk_length)*2:
+	force_replace = True
+else:
+	force_replace = False
+
 selected_genomes = np.random.choice(
 	representative_genomes.index,
 	p=representative_genomes.sampling_probability,
 	size=(params.total_sample_size // params.genomic_chunk_length)*2,
-	replace=(not args.no_resampling)
+	replace=((not args.no_resampling) or force_replace)
 )
 
 # Log metadata
@@ -586,7 +623,7 @@ for group in tqdm(grouped_accessions):
 	except Exception as e:
 		logging.error(f"Failed to process group {group[0]}: {e}")	
 
-intervals = pd.concat(intervals)
+intervals = pd.concat(intervals).reset_index(drop=True)
 # intervals.to_csv(os.path.join(seq_reports_path,"intervals.csv"), index=False)
 logger.info(f"Num intervals: {len(intervals)}")
 logger.info(f"Unique assemblies: {len(intervals['accession'].unique())}")
@@ -602,6 +639,8 @@ if pd.isna(intervals["bin"]).sum() > 0:
 	assert len(intervals["seqlen"].unique()) == 1
 intervals.loc[pd.isna(intervals["bin"]),"bin"] = 0
 
+logging.info(f"N of length bins: {len(intervals['bin'].unique())}")
+
 train_indices = []
 test_indices = []
 
@@ -613,9 +652,23 @@ for bin_id in intervals["bin"].unique():
 
 	train_indices.extend(bin_data[cumsum <= train_length].index)
 	test_indices.extend(bin_data[cumsum > train_length].index)
+	logging.info(f"Bin {bin_id}: add {len(bin_data[cumsum <= train_length].index)} intervals to train, {len(bin_data[cumsum > train_length].index)} to test")
 
 intervals["split"] = "test"
+logging.info(f"Length of train train_indices {len(train_indices)}")
+logging.info(f"train_indices: {train_indices}")
+
+logging.info(f"intersect of train and test: {len(np.intersect1d(train_indices,test_indices))}")
+
+logging.info(f"Length of unqiue train train_indices {len(set(train_indices))}")
+logging.info(f"train_indices: {train_indices}")
+
 intervals.loc[train_indices, "split"] = "train"
+
+testsize = intervals.query("split=='test'")
+trainsize = intervals.query("split=='train'")
+logging.info(f"Intervals in test: {len(testsize)}, in tain:{len(trainsize)}")
+
 intervals.to_csv(os.path.join(seq_reports_path, "intervals.csv"), index=False)
 logger.info("Done")
 logger.info(f"Data and logs saved to {seq_reports_path}")
