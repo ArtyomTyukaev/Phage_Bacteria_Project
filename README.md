@@ -9,7 +9,7 @@ python -m pip install numpy scipy seaborn matplotlib pandas
 conda install -c conda-forge notebook ipykernel
 python -m ipykernel install --user --name=EDA --display-name "EDA (Python39)"
 conda install -c conda-forge ncbi-datasets-cli
-python3 -m pip install biopython
+python3 -m pip install biopython, ete3
 python3 -m pip install tokenizers
 python3 -m pip install transformers
 ```
