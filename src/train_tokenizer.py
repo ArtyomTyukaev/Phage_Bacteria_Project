@@ -24,7 +24,7 @@ parser.add_argument("--train_bp", type=lambda x: int(float(x)), default=0, help=
 parser.add_argument("--vocab_size", type=int, default=49152, help="Vocabulary size.")
 # parser.add_argument("--k", type=int, default=1, help="All k-mers up to this size will be included into initially vocabulary.")
 # parser.add_argument("--max_token_length", type=int, default=0, help="Max token length allowed. If == 0, no limit")
-types = ["bpe","kmer"]
+types = ["bpe","kmer","ugram"]
 parser.add_argument(
     "--train_model",
     type=str,
@@ -147,7 +147,8 @@ if args.train_model == "bpe":
     tokenizer = Tokenizer(BPE(unk_token=special_tokens_map["unk_token"], 
                             fuse_unk=False))
     tokenizer.normalizer = tokenizers.normalizers.Sequence([
-                                    Strip(), 
+                                    Strip(),
+                                    Replace(Regex(r'[atgcn]'), lambda m: m.group(0).upper(),
                                     Replace(tokenizers.Regex(r'N{10,}'), '-')
                                     ])
     tokenizer.pre_tokenizer = Split(pattern='-', behavior='isolated')
@@ -165,6 +166,8 @@ if args.train_model == "bpe":
                                   trainer=trainer, length=len(files))
     logging.info("Tokenizer training complete. Saving to file...")
     save_huggingface_tokenizer(tokenizer, os.path.join(tokenizer_dir,"tokenizer/"), special_tokens_map)   
+elif args.train_model == "ugram":
+    ...
 elif args.train_model == "kmer":
     tokenizer = KmerTokenizer(unk_token=special_tokens_map["unk_token"])
     tokenizer.add_special_tokens(list(special_tokens_map.values()))
