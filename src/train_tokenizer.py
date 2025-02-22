@@ -8,8 +8,8 @@ import gzip
 import json
 import tokenizers
 from tokenizers import Tokenizer, Regex
-from tokenizers.models import BPE
-from tokenizers.trainers import BpeTrainer
+from tokenizers.models import BPE, Unigram
+from tokenizers.trainers import BpeTrainer, UnigramTrainer
 from tokenizers.normalizers import Strip, Replace
 from tokenizers.pre_tokenizers import Split
 from utils import get_params_hash, Params, get_sequence_file_name_from_interval, fasta_files_iterator
@@ -33,6 +33,8 @@ parser.add_argument(
     help="how to learn tokens. Options: "+"|".join(types),
 )
 
+parser.add_argument("--shrinking_factor", type=float, default=0.75, help="The shrinking factor used at each step of the unigramm training to prune the vocabulary.")
+parser.add_argument("--max_piece_length", type=float, default=8, help="The maximum length of a given token for unigramm tokenizer")
 parser.add_argument("--n_service_tokens", type=int, default=128, help="Number if service tokens.")
 parser.add_argument("--data_dir", type=str, default="./genome_data/bigdata/tokenizer_data/", help="Path to seqence data root.")
 parser.add_argument("--data_hash", type=str, default="0f2567fa", help="Hash of sequence sampling experiment.")
@@ -49,6 +51,10 @@ params.N_meaningful_tokens = params.vocab_size - args.n_service_tokens
 assert params.N_meaningful_tokens < params.vocab_size
 params.data_dir = args.data_dir
 params.data_hash = args.data_hash
+params.train_model = args.train_model
+if params.train_model == "ugram":
+    params.shrinking_factor = args.shrinking_factor
+    params.max_piece_length = args.max_piece_length
 
 tokenizers_out_dir = args.tokenizers_out_dir
 
@@ -148,7 +154,7 @@ if args.train_model == "bpe":
                             fuse_unk=False))
     tokenizer.normalizer = tokenizers.normalizers.Sequence([
                                     Strip(),
-                                    Replace(Regex(r'[atgcn]'), lambda m: m.group(0).upper(),
+                                    Replace(Regex(r'[atgcn]'), lambda m: m.group(0).upper()),
                                     Replace(tokenizers.Regex(r'N{10,}'), '-')
                                     ])
     tokenizer.pre_tokenizer = Split(pattern='-', behavior='isolated')
@@ -167,7 +173,30 @@ if args.train_model == "bpe":
     logging.info("Tokenizer training complete. Saving to file...")
     save_huggingface_tokenizer(tokenizer, os.path.join(tokenizer_dir,"tokenizer/"), special_tokens_map)   
 elif args.train_model == "ugram":
-    ...
+    tokenizer = Tokenizer(Unigram())
+    tokenizer.normalizer = tokenizers.normalizers.Sequence([
+                                    Strip(),
+                                    Replace(Regex(r'[atgcn]'), lambda m: m.group(0).upper()),
+                                    Replace(tokenizers.Regex(r'N{10,}'), '-')
+                                    ])
+    tokenizer.pre_tokenizer = Split(pattern='-', behavior='isolated')
+    tokenizer.post_processor = tokenizers.processors.BertProcessing(
+        sep=('[SEP]', 2), cls=('[CLS]', 1)
+    )    
+
+    trainer = UnigramTrainer(
+        vocab_size=params.vocab_size,
+        special_tokens=list(special_tokens_map.values()),
+        initial_alphabet=["A","T","G","C","N"],
+        shrinking_factor = params.shrinking_factor,
+        max_piece_length = params.max_piece_length,
+        show_progress=True,
+        unk_token=special_tokens_map["unk_token"]
+    )
+    tokenizer.train_from_iterator(fasta_files_iterator(files), 
+                                  trainer=trainer, length=len(files))
+    logging.info("Tokenizer training complete. Saving to file...")
+    save_huggingface_tokenizer(tokenizer, os.path.join(tokenizer_dir,"tokenizer/"), special_tokens_map)   
 elif args.train_model == "kmer":
     tokenizer = KmerTokenizer(unk_token=special_tokens_map["unk_token"])
     tokenizer.add_special_tokens(list(special_tokens_map.values()))
