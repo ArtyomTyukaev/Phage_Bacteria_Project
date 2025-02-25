@@ -106,11 +106,34 @@ def save_huggingface_tokenizer(tokenizer, tokenizer_dir, special_tokens_map):
     os.makedirs(tokenizer_dir, exist_ok=True)
     tokenizer.save(f"{tokenizer_dir}/tokenizer.json")
     tokenizer.model.save(tokenizer_dir)
+
+     # Separate core special tokens from additional special tokens
+    core_special_tokens = {
+        "unk_token": special_tokens_map["unk_token"],
+        "cls_token": special_tokens_map["cls_token"],
+        "sep_token": special_tokens_map["sep_token"],
+        "pad_token": special_tokens_map["pad_token"],
+        "mask_token": special_tokens_map["mask_token"],
+    }
+
+    additional_special_tokens = [
+        token for key, token in special_tokens_map.items() if not key in core_special_tokens
+    ]
+
+    # Save tokenizer configuration
+    tokenizer_config = {
+        "tokenizer_class": "PreTrainedTokenizerFast",
+        "model_type": "bert",
+        **core_special_tokens,
+        "additional_special_tokens": additional_special_tokens,
+    }
+
     with open(os.path.join(tokenizer_dir, "tokenizer_config.json"), "w") as f:
-        f.write('{"tokenizer_class": "PreTrainedTokenizerFast"}')
+        json.dump(tokenizer_config, f)
+  
     with open(os.path.join(tokenizer_dir, "special_tokens_map.json"), "w") as f:
         json.dump(special_tokens_map, f)
-
+    
 def compute_kmer_frequency(text, k, counts_dict):
     for i in range(len(text) - k + 1):
         counts_dict[text[i:i + k]] += 1 
@@ -154,8 +177,12 @@ if args.train_model == "bpe":
                             fuse_unk=False))
     tokenizer.normalizer = tokenizers.normalizers.Sequence([
                                     Strip(),
-                                    Replace(Regex(r'[atgcn]'), lambda m: m.group(0).upper()),
-                                    Replace(tokenizers.Regex(r'N{10,}'), '-')
+                                    Replace(Regex(r'[a]'), "A"),
+                                    Replace(Regex(r'[t]'), "T"),
+                                    Replace(Regex(r'[g]'), "G"),
+                                    Replace(Regex(r'[c]'), "C"),
+                                    Replace(Regex(r'[n]'), "N"),
+                                    Replace(Regex(r'N{10,}'), '-')
                                     ])
     tokenizer.pre_tokenizer = Split(pattern='-', behavior='isolated')
     tokenizer.decoder = tokenizers.decoders.BPEDecoder(' ')
@@ -176,8 +203,12 @@ elif args.train_model == "ugram":
     tokenizer = Tokenizer(Unigram())
     tokenizer.normalizer = tokenizers.normalizers.Sequence([
                                     Strip(),
-                                    Replace(Regex(r'[atgcn]'), lambda m: m.group(0).upper()),
-                                    Replace(tokenizers.Regex(r'N{10,}'), '-')
+                                    Replace(Regex(r'[a]'), "A"),
+                                    Replace(Regex(r'[t]'), "T"),
+                                    Replace(Regex(r'[g]'), "G"),
+                                    Replace(Regex(r'[c]'), "C"),
+                                    Replace(Regex(r'[n]'), "N"),
+                                    Replace(Regex(r'N{10,}'), '-')
                                     ])
     tokenizer.pre_tokenizer = Split(pattern='-', behavior='isolated')
     tokenizer.post_processor = tokenizers.processors.BertProcessing(
