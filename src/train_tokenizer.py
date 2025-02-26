@@ -40,6 +40,8 @@ parser.add_argument("--data_dir", type=str, default="./genome_data/bigdata/token
 parser.add_argument("--data_hash", type=str, default="0f2567fa", help="Hash of sequence sampling experiment.")
 parser.add_argument("--tokenizers_out_dir", type=str, default="./genome_data/bigdata/trained_tokenizers/", help="Path to output directory for tokenizers.")
 parser.add_argument("--validate", action="store_true", default=False, help="Validate seq files intergirty before run.")
+parser.add_argument("--minimum_seq_length", type=int, default=-1, help="Minimum sequence chunk length in training.")
+parser.add_argument("--maximum_seq_length", type=int, default=-1, help="Maximum sequence chunk length in training.")
 
 args = parser.parse_args()
 
@@ -163,13 +165,19 @@ selected_intervals = cumsum < params.train_bp
 selected_intervals[0] = True
 train_intervals = train_intervals.iloc[selected_intervals]
 params.actual_train_size_bp = train_intervals["seqlen"].sum()
-logging.info(f'Actual train size: {params.actual_train_size_bp} bp')
+logging.info(f'Actual train size (w\o rev-comp): {params.actual_train_size_bp:,} bp')
 get_params_hash(**vars(params), hash_length=8, params_file_path=tokenizer_dir)
 
 files = train_intervals.apply(get_sequence_file_name_from_interval, 
                               seqdir=seq_path, axis="columns").values.tolist()
 files = sum(files, start=())
 
+all_seqs = list(fasta_files_iterator(files,minimum_seq_length=args.minimum_seq_length,
+                                      maximum_seq_length=args.maximum_seq_length
+                                ))
+print (all_seqs)
+logging.info(f"Total number of sequences: {len(all_seqs)}")
+logging.info(f"Total length of sequences: {sum(len(s) for s in all_seqs):,} bp")
 logging.info("Training tokenizer...")
 
 if args.train_model == "bpe":
@@ -195,8 +203,12 @@ if args.train_model == "bpe":
         initial_alphabet=["A","T","G","C","N"],
         show_progress=True
     )
-    tokenizer.train_from_iterator(fasta_files_iterator(files), 
-                                  trainer=trainer, length=len(files))
+    tokenizer.train_from_iterator(fasta_files_iterator(files,
+                                                        minimum_seq_length=args.minimum_seq_length,
+                                                        maximum_seq_length=args.maximum_seq_length
+                                                       ), 
+                                  trainer=trainer, length=len(files)
+                                  )
     logging.info("Tokenizer training complete. Saving to file...")
     save_huggingface_tokenizer(tokenizer, os.path.join(tokenizer_dir,"tokenizer/"), special_tokens_map)   
 elif args.train_model == "ugram":
@@ -224,8 +236,13 @@ elif args.train_model == "ugram":
         show_progress=True,
         unk_token=special_tokens_map["unk_token"]
     )
-    tokenizer.train_from_iterator(fasta_files_iterator(files), 
-                                  trainer=trainer, length=len(files))
+    tokenizer.train_from_iterator(fasta_files_iterator(files,
+                                                        minimum_seq_length=args.minimum_seq_length,
+                                                        maximum_seq_length=args.maximum_seq_length
+                                                        ), 
+                                  trainer=trainer, length=len(files)
+                                  )
+
     logging.info("Tokenizer training complete. Saving to file...")
     save_huggingface_tokenizer(tokenizer, os.path.join(tokenizer_dir,"tokenizer/"), special_tokens_map)   
 elif args.train_model == "kmer":

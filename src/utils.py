@@ -36,18 +36,44 @@ def get_params_hash(params_file_path=None, hash_length = 256, **kwargs):
 	return hash_string
 
 def get_sequence_file_name_from_interval(interval, seqdir, compress=True):
-    suffix = ".gz" if compress else ""
-    contig_name = interval["gbAccession"]
-    fpos = interval["fpos"]
-    seqlen = interval["seqlen"]
-    start = interval["start"]
-    return os.path.join(seqdir, f"{contig_name}_{start}_{start + seqlen}.fa{suffix}"), \
-           os.path.join(seqdir, f"{contig_name}_{start}_{start + seqlen}_rc.fa{suffix}")
+	suffix = ".gz" if compress else ""
+	contig_name = interval["gbAccession"]
+	fpos = interval["fpos"]
+	seqlen = interval["seqlen"]
+	start = interval["start"]
+	return os.path.join(seqdir, f"{contig_name}_{start}_{start + seqlen}.fa{suffix}"), \
+		   os.path.join(seqdir, f"{contig_name}_{start}_{start + seqlen}_rc.fa{suffix}")
 
-def fasta_files_iterator(files):
-    for file in files:
-        io = gzip.open if file.endswith(".gz") else open
-        with io(file, "rt") as f:
-            lines = f.readlines()
-            assert len(lines) == 2
-            yield lines[1].strip()
+def fasta_files_iterator(files, minimum_seq_length=-1, maximum_seq_length=-1):
+	"""
+	Iterate over a list of FASTA files and yield sequences.
+
+	Args:
+		files: List of file paths to FASTA files.
+		minimum_seq_length: Minimum length of sequences to yield. If -1, no minimum length filter is applied, 
+			else sequences concatenated to form a single sequence with length >= minimum_seq_length
+		maximum_seq_length: Maximum length of sequences to yield. If -1, no maximum length filter is applied,
+			else sequences are split to form sequences with length <= maximum_seq_length are yielded.
+	"""
+	assert maximum_seq_length > minimum_seq_length or maximum_seq_length == -1, "maximum_seq_length must be greater than minimum_seq_length"
+	return_seq = ""
+	for file in files:
+		io = gzip.open if file.endswith(".gz") else open
+		with io(file, "rt") as f:
+			lines = f.readlines()
+			assert len(lines) == 2
+			seq = lines[1].strip()
+		return_seq += seq
+		if minimum_seq_length > 0 and len(return_seq) < minimum_seq_length:
+			continue
+		
+		if maximum_seq_length > 0 and len(return_seq) > maximum_seq_length:
+			# split sequence into chunks of maximum_seq_length
+			for i in range(0, len(return_seq), maximum_seq_length):
+				yield return_seq[i:i+maximum_seq_length]
+		else:
+			yield return_seq
+			return_seq = ""
+	# yield remaining sequence
+	if len(return_seq) > 0:
+		yield return_seq
