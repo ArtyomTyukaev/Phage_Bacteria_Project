@@ -10,7 +10,8 @@ import tokenizers
 from tokenizers import Tokenizer, Regex
 from tokenizers.models import BPE, Unigram
 from tokenizers.trainers import BpeTrainer, UnigramTrainer
-from tokenizers.normalizers import Strip, Replace
+from sentencepiece import SentencePieceTrainer
+from tokenizers.normalizers import Strip, Replace, Lowercase
 from tokenizers.pre_tokenizers import Split
 from utils import get_params_hash, Params, get_sequence_file_name_from_interval, fasta_files_iterator
 from itertools import product
@@ -22,9 +23,7 @@ parser = argparse.ArgumentParser(description="Train a tokenizer for genomic data
 parser.add_argument("--seed", type=int, default=42, help="Random seed.")
 parser.add_argument("--train_bp", type=lambda x: int(float(x)), default=0, help="Target training size in base pairs.")
 parser.add_argument("--vocab_size", type=int, default=49152, help="Vocabulary size.")
-# parser.add_argument("--k", type=int, default=1, help="All k-mers up to this size will be included into initially vocabulary.")
-# parser.add_argument("--max_token_length", type=int, default=0, help="Max token length allowed. If == 0, no limit")
-types = ["bpe","kmer","ugram"]
+types = ["bpe","kmer","ugram","ugram_sp"]
 parser.add_argument(
     "--train_model",
     type=str,
@@ -54,7 +53,7 @@ assert params.N_meaningful_tokens < params.vocab_size
 params.data_dir = args.data_dir
 params.data_hash = args.data_hash
 params.train_model = args.train_model
-if params.train_model == "ugram":
+if params.train_model == "ugram" or params.train_model == "ugram_sp":
     params.shrinking_factor = args.shrinking_factor
     params.max_piece_length = args.max_piece_length
 
@@ -172,26 +171,29 @@ files = train_intervals.apply(get_sequence_file_name_from_interval,
                               seqdir=seq_path, axis="columns").values.tolist()
 files = sum(files, start=())
 
-all_seqs = list(fasta_files_iterator(files,minimum_seq_length=args.minimum_seq_length,
-                                      maximum_seq_length=args.maximum_seq_length
+all_seqs = list(fasta_files_iterator(files,
+                                     minimum_seq_length=args.minimum_seq_length,
+                                     maximum_seq_length=args.maximum_seq_length
                                 ))
-print (all_seqs)
 logging.info(f"Total number of sequences: {len(all_seqs)}")
 logging.info(f"Total length of sequences: {sum(len(s) for s in all_seqs):,} bp")
 logging.info("Training tokenizer...")
 
+
+normalizer = tokenizers.normalizers.Sequence([
+                                    Strip(),
+                                    Lowercase(),
+                                    Replace(Regex(r'N{10,}'), '-')
+                                    ])
+def seq_processor(seq):
+    split = Split(pattern='-', behavior='isolated')
+    seq_processed = split.pre_tokenize_str(normalizer.normalize_str(seq))
+    return "".join([i[0] for i in seq_processed])
+
 if args.train_model == "bpe":
     tokenizer = Tokenizer(BPE(unk_token=special_tokens_map["unk_token"], 
                             fuse_unk=False))
-    tokenizer.normalizer = tokenizers.normalizers.Sequence([
-                                    Strip(),
-                                    Replace(Regex(r'[a]'), "A"),
-                                    Replace(Regex(r'[t]'), "T"),
-                                    Replace(Regex(r'[g]'), "G"),
-                                    Replace(Regex(r'[c]'), "C"),
-                                    Replace(Regex(r'[n]'), "N"),
-                                    Replace(Regex(r'N{10,}'), '-')
-                                    ])
+    tokenizer.normalizer = normalizer
     tokenizer.pre_tokenizer = Split(pattern='-', behavior='isolated')
     tokenizer.decoder = tokenizers.decoders.BPEDecoder(' ')
     tokenizer.post_processor = tokenizers.processors.BertProcessing(
@@ -200,7 +202,7 @@ if args.train_model == "bpe":
     trainer = BpeTrainer(
         vocab_size=params.vocab_size,
         special_tokens=list(special_tokens_map.values()),
-        initial_alphabet=["A","T","G","C","N"],
+        initial_alphabet=["a","t","g","c","n"],
         show_progress=True
     )
     tokenizer.train_from_iterator(fasta_files_iterator(files,
@@ -213,24 +215,16 @@ if args.train_model == "bpe":
     save_huggingface_tokenizer(tokenizer, os.path.join(tokenizer_dir,"tokenizer/"), special_tokens_map)   
 elif args.train_model == "ugram":
     tokenizer = Tokenizer(Unigram())
-    tokenizer.normalizer = tokenizers.normalizers.Sequence([
-                                    Strip(),
-                                    Replace(Regex(r'[a]'), "A"),
-                                    Replace(Regex(r'[t]'), "T"),
-                                    Replace(Regex(r'[g]'), "G"),
-                                    Replace(Regex(r'[c]'), "C"),
-                                    Replace(Regex(r'[n]'), "N"),
-                                    Replace(Regex(r'N{10,}'), '-')
-                                    ])
+    tokenizer.normalizer = normalizer
     tokenizer.pre_tokenizer = Split(pattern='-', behavior='isolated')
     tokenizer.post_processor = tokenizers.processors.BertProcessing(
         sep=('[SEP]', 2), cls=('[CLS]', 1)
-    )    
+    )
 
     trainer = UnigramTrainer(
         vocab_size=params.vocab_size,
         special_tokens=list(special_tokens_map.values()),
-        initial_alphabet=["A","T","G","C","N"],
+        initial_alphabet=["a","t","g","c","n"],
         shrinking_factor = params.shrinking_factor,
         max_piece_length = params.max_piece_length,
         show_progress=True,
@@ -245,6 +239,33 @@ elif args.train_model == "ugram":
 
     logging.info("Tokenizer training complete. Saving to file...")
     save_huggingface_tokenizer(tokenizer, os.path.join(tokenizer_dir,"tokenizer/"), special_tokens_map)   
+elif args.train_model == "ugram_sp":
+    os.makedirs(os.path.join(tokenizer_dir,"tokenizer/"), exist_ok=True)
+    user_defined_symbols=[i for i in special_tokens_map.values() if i.startswith("[ST_")]
+    logging.info(f"N of user_defined_symbols = {len(user_defined_symbols)}")
+    SentencePieceTrainer.train(sentence_iterator = fasta_files_iterator(files,
+                                                        minimum_seq_length=args.minimum_seq_length,
+                                                        maximum_seq_length=args.maximum_seq_length,
+                                                        seq_processor=seq_processor
+                                                       ),
+                               model_prefix=os.path.join(tokenizer_dir,"tokenizer/ugram_sp"),
+                               user_defined_symbols=user_defined_symbols,
+                               vocab_size=params.vocab_size,
+                               max_sentencepiece_length=params.max_piece_length,
+                               character_coverage=1,
+                               model_type="unigram",
+                               shrinking_factor=params.shrinking_factor,
+                               split_by_unicode_script=True,
+                               required_chars=["a","t","g","c","n","-"],
+                               unk_piece="[UNK]",
+                               bos_piece="[CLS]",
+                               eos_piece="[SEP]",
+                               pad_piece="[PAD]",
+                               normalization_rule_name="identity",
+                               hard_vocab_limit=True,
+                               max_sentence_length=1e9,     
+                               train_extremely_large_corpus=params.train_bp >= 1e9                          
+                               )
 elif args.train_model == "kmer":
     tokenizer = KmerTokenizer(unk_token=special_tokens_map["unk_token"])
     tokenizer.add_special_tokens(list(special_tokens_map.values()))

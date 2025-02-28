@@ -12,6 +12,7 @@ conda install -c conda-forge ncbi-datasets-cli
 python3 -m pip install biopython, ete3
 python3 -m pip install tokenizers
 python3 -m pip install transformers
+python3 -m pip install sentencepiece
 ```
 
 # Create list of reprpresentative genomes

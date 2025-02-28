@@ -44,7 +44,8 @@ def get_sequence_file_name_from_interval(interval, seqdir, compress=True):
 	return os.path.join(seqdir, f"{contig_name}_{start}_{start + seqlen}.fa{suffix}"), \
 		   os.path.join(seqdir, f"{contig_name}_{start}_{start + seqlen}_rc.fa{suffix}")
 
-def fasta_files_iterator(files, minimum_seq_length=-1, maximum_seq_length=-1):
+def fasta_files_iterator(files, minimum_seq_length=-1, maximum_seq_length=-1, 
+						 seq_processor=None):
 	"""
 	Iterate over a list of FASTA files and yield sequences.
 
@@ -62,7 +63,10 @@ def fasta_files_iterator(files, minimum_seq_length=-1, maximum_seq_length=-1):
 		with io(file, "rt") as f:
 			lines = f.readlines()
 			assert len(lines) == 2
-			seq = lines[1].strip()
+			if seq_processor is not None:
+				seq = seq_processor(lines[1])
+			else:
+				seq = lines[1].strip()
 		return_seq += seq
 		if minimum_seq_length > 0 and len(return_seq) < minimum_seq_length:
 			continue
@@ -71,9 +75,12 @@ def fasta_files_iterator(files, minimum_seq_length=-1, maximum_seq_length=-1):
 			# split sequence into chunks of maximum_seq_length
 			for i in range(0, len(return_seq), maximum_seq_length):
 				yield return_seq[i:i+maximum_seq_length]
+			return_seq = ""
 		else:
 			yield return_seq
 			return_seq = ""
+	
 	# yield remaining sequence
 	if len(return_seq) > 0:
+		print (maximum_seq_length, len(return_seq))
 		yield return_seq
