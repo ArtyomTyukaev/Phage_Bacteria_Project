@@ -1,11 +1,11 @@
 #!/bin/bash
 
 # Path to the file with IDs
-IDS_FILE="ids.txt"
+IDS_FILE="genome_data/NCBI_representative_genomes_accns.csv"
 # Minimum free disk space in gigabytes
 MIN_FREE_SPACE=10
 # Directory for saving downloaded files
-DOWNLOAD_DIR="./genomes"
+DOWNLOAD_DIR="./genome_data/bigdata/genomes/"
 # Number of threads for parallel downloads
 NUM_THREADS=10
 
@@ -44,7 +44,7 @@ download_file() {
 
     # Download the file
     echo "Downloading $accession..."
-    ../datasets download genome accession "$accession" --filename "$output_file"
+    datasets download genome accession "$accession" --filename "$output_file"
     if [[ $? -ne 0 ]]; then
         echo "Error downloading $accession, skipping."
         return 1
