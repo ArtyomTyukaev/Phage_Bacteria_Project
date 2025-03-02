@@ -82,4 +82,14 @@ class KmerTokenizer():
         tokenizer.K = data["K"]
         tokenizer.vocab = data["vocab"]
         tokenizer.model = data["model"]
+        tokenizer.rebuild_revese_vocab()
         return tokenizer
+
+    def rebuild_revese_vocab(self):
+        self.index2vocab = {v: k for k, v in self.vocab.items()}
+
+
+    def decode(self, ids):
+        if not hasattr(self, "index2vocab"):
+            self.rebuild_revese_vocab()
+        return [self.index2vocab[id] for id in ids]

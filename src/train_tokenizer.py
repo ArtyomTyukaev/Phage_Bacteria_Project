@@ -183,7 +183,7 @@ logging.info("Training tokenizer...")
 normalizer = tokenizers.normalizers.Sequence([
                                     Strip(),
                                     Lowercase(),
-                                    Replace(Regex(r'N{10,}'), '-')
+                                    Replace(Regex(r'n{10,}'), '-')
                                     ])
 def seq_processor(seq):
     split = Split(pattern='-', behavior='isolated')
@@ -216,6 +216,13 @@ if args.train_model == "bpe":
 elif args.train_model == "ugram":
     tokenizer = Tokenizer(Unigram())
     tokenizer.normalizer = normalizer
+    # # during training, we replace all multiple Ns with a single '-' to avoide multiN tokens to be added
+    # train_normalizer = tokenizers.normalizers.Sequence([
+    #                                 Strip(),
+    #                                 Lowercase(),
+    #                                 Replace(Regex(r'n{2,}'), '-') # this is only difference with the original normalizer
+    #                                 ])
+    # tokenizer.normalizer = train_normalizer
     tokenizer.pre_tokenizer = Split(pattern='-', behavior='isolated')
     tokenizer.post_processor = tokenizers.processors.BertProcessing(
         sep=('[SEP]', 2), cls=('[CLS]', 1)
@@ -236,7 +243,8 @@ elif args.train_model == "ugram":
                                                         ), 
                                   trainer=trainer, length=len(files)
                                   )
-
+    # after training, we restore the normalizer to the original one
+    # tokenizer.normalizer = normalizer
     logging.info("Tokenizer training complete. Saving to file...")
     save_huggingface_tokenizer(tokenizer, os.path.join(tokenizer_dir,"tokenizer/"), special_tokens_map)   
 elif args.train_model == "ugram_sp":
